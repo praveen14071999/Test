@@ -1,0 +1,14 @@
+# Source Qualifier - SQ_RIM_Benchmark_Benchmark_list
+query = """with jobs_type as ( select 'Security' as Job,2 as JobOrder union select 'Price' as Job, 3 as JobOrder union select 'Analytics' as Job, 4 as JobOrder ), family_type as ( select distinct Date,'' as id,FamilyCode,'' as FileId,'' as FileName from SOAETLStaging.stg.RIM_Benchmark_List where status='New' and FamilyCode !='BLEND' ) --BenchmarkList job select distinct Date,'' as id,'' as FamilyCode,'' Portfolio,'' as Benchmark,'Benchmark List' as Job ,1 JobOrder,File_Id as FileId,(select FILE_NAME from SOAETLStaging.stg.RIM_Benchmark_File_Audit where id=File_Id) as FileName from SOAETLStaging.stg.RIM_Benchmark_List where status='New' union --Security,Price,Analytics job select Date,'' as id,FamilyCode,'' Portfolio,'' as Benchmark,Job,JobOrder,'' as FileId,'' as FileName from jobs_type cross join family_type union --Benchmark job select Date,id,FamilyCode,'' Portfolio,BenchmarkCode as Benchmark,'Benchmark' as Job ,5 JobOrder,'' as FileId,'' as FileName from SOAETLStaging.stg.RIM_Benchmark_List where status='New' union --Benchmark Portfolio Calculation job select Date,'' as id,FamilyCode,'' Portfolio,BenchmarkCode as Benchmark,'Benchmark Portfolio Calculation' as Job ,6 JobOrder,'' as FileId,'' as FileName from SOAETLStaging.stg.RIM_Benchmark_List where status='New'"""
+SQ_RIM_Benchmark_Benchmark_list = spark.sql(query)
+SQ_RIM_Benchmark_Benchmark_list = SQ_RIM_Benchmark_Benchmark_list.withColumn("jkey", monotonically_increasing_id()+1).cache()
+
+# Transformation - EXP_Get_ExternalKey
+SQ_RIM_Benchmark_Benchmark_list_input = SQ_RIM_Benchmark_Benchmark_list.select(col('FileId'), col('JobOrder'), col('StgId'), col('FileName'), col('Benchmark'), col('Job'), col('Portfolio'), col('Date'), col('FamilyCode'),col("jkey"))
+
+EXP_Get_ExternalKey = SQ_RIM_Benchmark_Benchmark_list_input.withColumn("o_new_ExternalKey", concat(date_format(to_date(col('Date').substr(1, 10), 'yyyy-MM-dd'), 'yyyyMMdd'), lit('|'), col('Job'), lit('|'), col('FamilyCode'), lit('|'), (col('Portfolio')), lit('|'), col('Benchmark')))
+
+# Transformation - LKP_BenchmarkJobControlId
+EXP_Get_ExternalKey_input = EXP_Get_ExternalKey.select(col('o_new_ExternalKey').alias('in_ExternalKey'),col("jkey"))
+
+LKP_BenchmarkJobControlId =  LKP_BenchmarkJobControlId_lkp_source_input.join(EXP_Get_ExternalKey_input, ((LKP_BenchmarkJobControlId_lkp_source_input['ExternalKey'] == EXP_Get_ExternalKey_input['in_ExternalKey'])), how='left').select(LKP_BenchmarkJobControlId_lkp_source_input['Id'], LKP_BenchmarkJobControlId_lkp_source_input['ExternalKey'], EXP_Get_ExternalKey_input['in_ExternalKey'],EXP_Get_ExternalKey_input['jkey'])
